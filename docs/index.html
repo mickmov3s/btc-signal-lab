@@ -42,6 +42,7 @@ details{margin:8px 0}summary{cursor:pointer;font-weight:600}
 <label>Target price $ (from DraftKings card)</label><input id="target" inputmode="decimal" placeholder="e.g. 48711">
 <label>Minutes to expiry</label><input id="mins" inputmode="decimal" value="1">
 <label>Break-even % you must beat (price + fees; 52 = pay 52¢ per $1)</label><input id="be" inputmode="decimal" value="52">
+<label>Or payout profit per $1 (e.g. 0.90 = win 90¢) — fills break-even</label><input id="payout" inputmode="decimal" placeholder="0.90">
 <label>Bankroll $ (paper)</label><input id="bank" inputmode="decimal" value="100">
 <div id="model" style="margin-top:12px">Enter a target — model loads from live candles.</div>
 <button class="act above" id="paperAbove">Paper guess: ABOVE</button>
@@ -56,7 +57,8 @@ details{margin:8px 0}summary{cursor:pointer;font-weight:600}
 
 <div class="card"><h2>Learning loop — build off what hits, math out of what doesn't</h2>
 <div id="proof">No graded paper guesses yet. That is the honest starting point.</div>
-<div id="buckets"></div><div id="sigstats"></div><div id="walk"></div>
+<div id="gate"></div><div id="buckets"></div><div id="edgebuckets"></div><div id="sigstats"></div><div id="walk"></div>
+<div class="mut">Daily bot runs ~8am Mountain: grades expired guesses, makes one paper guess per timeframe (5m/15m/1h/4h/24h), logs SKIPs, kills losing signals, shrinks hot buckets, reports Brier. Import its exported log here to merge — duplicates are removed.</div>
 <button class="act ghost" id="exportBtn">Export log JSON</button>
 <label>Import log JSON</label><input type="file" id="importFile" accept=".json">
 <button class="act ghost" id="clearBtn">Clear paper log</button></div>
@@ -215,7 +217,8 @@ function gradeOpen(){
 }
 function renderProof(){
   var l=log(),g=l.filter(function(x){return x.hit!=null});
-  if(!g.length){$('proof').innerHTML='No graded paper guesses yet.'+(l.length?' '+l.length+' open, waiting to grade.':'');$('buckets').innerHTML='';$('sigstats').innerHTML='';$('walk').innerHTML='';guard();return;}
+  var gate=M.realMoneyGate(g);$('gate').innerHTML='<div class="verdict '+(gate.open?'grn':'red')+'">Real-money gate: '+(gate.open?'OPEN — $2–$5 max, still entertainment money':'CLOSED — $0 real. Needs: '+gate.reasons.join(' · '))+'</div>';
+  if(!g.length){$('proof').innerHTML='No graded paper guesses yet.'+(l.length?' '+l.length+' open, waiting to grade.':'');$('buckets').innerHTML='';$('edgebuckets').innerHTML='';$('sigstats').innerHTML='';$('walk').innerHTML='';guard();return;}
   var hits=g.filter(function(x){return x.hit}).length;
   $('proof').innerHTML='<b>'+g.length+' graded · '+hits+' hits ('+(hits/g.length*100).toFixed(0)+'%)</b> · Brier '+M.brier(g).toFixed(3)+
     ' (0.250 = coin flip) · log loss '+M.logLoss(g).toFixed(3)+
@@ -227,6 +230,7 @@ function renderProof(){
     '<table><tr><th>Timeframe</th><th>n</th><th>Hits</th><th>Hit rate</th><th>Brier</th></tr>'+
     M.timeframeStats(g).map(function(s){
       return '<tr><td>'+s.label+'</td><td>'+s.n+'</td><td>'+s.hits+'</td><td>'+pct(s.rate)+'</td><td>'+(s.brier==null?'—':s.brier.toFixed(3))+'</td></tr>'}).join('')+'</table>';
+  $('edgebuckets').innerHTML='<table><tr><th>Edge bucket</th><th>n</th><th>Hit rate</th><th>Brier</th></tr>'+M.edgeBuckets(g).map(function(b){return '<tr><td>'+b.label+'</td><td>'+b.n+'</td><td>'+(b.rate==null?'—':pct(b.rate))+'</td><td>'+(b.brier==null?'—':b.brier.toFixed(3))+'</td></tr>'}).join('')+'</table>';
   var ss=M.signalStats(g);
   $('sigstats').innerHTML=ss.length?'<table><tr><th>Signal</th><th>n</th><th>Hit rate</th><th>Status</th></tr>'+
     ss.map(function(s){return '<tr><td>'+s.signal+'</td><td>'+s.n+'</td><td>'+pct(s.rate)+'</td><td>'+(s.killed?'<span class="red">KILLED</span>':'active')+'</td></tr>'}).join('')+'</table>':'';
@@ -239,6 +243,7 @@ function renderProof(){
 document.querySelectorAll('#tf .chip').forEach(function(b){b.onclick=function(){
   document.querySelectorAll('#tf .chip').forEach(function(x){x.classList.remove('on')});
   b.classList.add('on');state.tf=+b.dataset.m;$('mins').value=b.dataset.m;state.candles=[];loadCandles();}});
+$('payout').addEventListener('input',function(){var be=M.breakEvenFromPayout(parseFloat($('payout').value));if(be)$('be').value=(be*100).toFixed(1);compute();});
 ['target','mins','be','bank'].forEach(function(id){$(id).addEventListener('input',compute)});
 $('paperAbove').onclick=function(){paper('ABOVE')};
 $('paperBelow').onclick=function(){paper('BELOW')};

@@ -200,6 +200,38 @@
       firstHalfHit:mean(g.slice(0,half).map(function(x){return x.hit;})),
       secondHalfHit:mean(g.slice(half).map(function(x){return x.hit;})),n:g.length};
   }
+  // Payout per $1 staked (e.g. 0.90 = win 90c profit... total return 1.90 handled by caller flag)
+  function breakEvenFromPayout(profitPerDollar){return (isNum(profitPerDollar)&&profitPerDollar>0)?1/(1+profitPerDollar):null;}
+  function edgeBuckets(picks){
+    var defs=[{label:'SKIP <4',lo:-1e9,hi:4},{label:'4–8 pts',lo:4,hi:8},{label:'8+ pts',lo:8,hi:1e9}];
+    return defs.map(function(d){
+      var g=(picks||[]).filter(function(x){return isNum(x.edge)&&x.edge>=d.lo&&x.edge<d.hi&&(x.hit===0||x.hit===1);});
+      var hits=g.reduce(function(a,x){return a+x.hit;},0);
+      return{label:d.label,n:g.length,hits:hits,rate:g.length?hits/g.length:null,brier:g.length?brier(g):null};
+    });
+  }
+  // Real-money gate: 100+ graded, Brier < 0.25, edge>=4 subset also beats coin flip.
+  function realMoneyGate(picks){
+    var g=(picks||[]).filter(function(x){return isNum(x.p)&&(x.hit===0||x.hit===1);});
+    var b=brier(g),eb=edgeBuckets(g),strong=eb[1].n+eb[2].n;
+    var strongBrier=null;
+    var sg=g.filter(function(x){return isNum(x.edge)&&x.edge>=4;});
+    if(sg.length)strongBrier=brier(sg);
+    var reasons=[];
+    if(g.length<100)reasons.push(g.length+'/100 graded');
+    if(b===null||b>=0.25)reasons.push('Brier '+(b===null?'—':b.toFixed(3))+' must beat 0.250');
+    if(strong<30)reasons.push(strong+'/30 edge≥4 graded');
+    if(strongBrier===null||strongBrier>=0.25)reasons.push('edge≥4 Brier must beat 0.250');
+    return{open:reasons.length===0,n:g.length,brier:b,strongN:strong,strongBrier:strongBrier,reasons:reasons};
+  }
+  function mergeLogs(a,b){
+    var seen={},out=[];
+    (a||[]).concat(b||[]).forEach(function(x){
+      var k=[x.ts,x.tf,x.side,x.target].join('|');
+      if(seen[k])return;seen[k]=1;out.push(x);
+    });
+    return out.sort(function(x,y){return (x.ts||0)-(y.ts||0);});
+  }
   var api={clamp:clamp,normCdf:normCdf,logReturns:logReturns,stdev:stdev,mean:mean,
     TIMEFRAMES:TIMEFRAMES,timeframeConfig:timeframeConfig,
     realizedVolPerMin:realizedVolPerMin,realizedVolPerMinFromCandles:realizedVolPerMinFromCandles,
@@ -209,7 +241,9 @@
     volumeSpike:volumeSpike,sentimentScore:sentimentScore,applyVotes:applyVotes,
     edgePts:edgePts,kellyStake:kellyStake,brier:brier,logLoss:logLoss,
     calibrationBuckets:calibrationBuckets,autoShrink:autoShrink,signalStats:signalStats,
-    timeframeStats:timeframeStats,walkForward:walkForward};
+    timeframeStats:timeframeStats,walkForward:walkForward,
+    breakEvenFromPayout:breakEvenFromPayout,edgeBuckets:edgeBuckets,
+    realMoneyGate:realMoneyGate,mergeLogs:mergeLogs};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   root.BtcMath=api;
 })(typeof window!=='undefined'?window:globalThis);
