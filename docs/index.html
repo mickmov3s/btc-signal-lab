@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BTC Signal Lab — paper research only</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--txt:#e6edf3;--mut:#8b949e;--grn:#3fb950;--red:#f85149;--yel:#d29922;--acc:#f7931a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.45 -apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:640px;margin:0 auto;padding:12px}
+h1{font-size:22px;margin:6px 0}h2{font-size:17px;margin:4px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0}
+.mut{color:var(--mut);font-size:13px}.big{font-size:34px;font-weight:700}
+.grn{color:var(--grn)}.red{color:var(--red)}.yel{color:var(--yel)}
+.chips{display:flex;gap:8px;flex-wrap:wrap}.chip{border:1px solid var(--line);background:#21262d;color:var(--txt);border-radius:999px;padding:8px 14px;font-size:15px}
+.chip.on{background:var(--acc);color:#000;font-weight:700}
+label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
+input{width:100%;padding:11px;border-radius:8px;border:1px solid var(--line);background:#0d1117;color:var(--txt);font-size:17px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button.act{width:100%;padding:13px;border:0;border-radius:10px;font-size:16px;font-weight:700;margin-top:10px}
+.above{background:var(--grn);color:#000}.below{background:var(--red);color:#fff}.ghost{background:#21262d;color:var(--txt);border:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:5px 4px;border-bottom:1px solid var(--line);text-align:right}td:first-child,th:first-child{text-align:left}
+.verdict{font-size:20px;font-weight:800}.warn{border-color:var(--yel)}
+a{color:#58a6ff}.news div{padding:7px 0;border-bottom:1px solid var(--line);font-size:14px}
+details{margin:8px 0}summary{cursor:pointer;font-weight:600}
+</style></head><body><div class="wrap">
+<h1>₿ BTC Signal Lab</h1>
+<div class="mut">Paper-trading research for 1m / 5m / 15m / 1h / 4h / 24h Above-or-Below target markets. Never auto-bets. Times Mountain.</div>
+<div class="card warn"><b class="yel">Plain truth:</b> 1-minute BTC direction is near a coin flip. Fees/spread mean you must win more than half just to break even. This lab's job is to prove an edge on paper first — most of the time the answer is <b>SKIP</b>.</div>
+
+<div class="card"><h2>Live BTC (Kraken public, no key)</h2>
+<div class="big" id="price">loading…</div>
+<div class="mut" id="priceMeta">honest state: waiting for first tick</div>
+<div class="grid" style="margin-top:8px">
+<div>Vol / min<br><b id="vol">—</b></div><div>Drift / min (shrunk)<br><b id="drift">—</b></div>
+<div><span id="rsiLabel">RSI(14) 1m</span><br><b id="rsi">—</b></div><div>Volume spike<br><b id="vspike">—</b></div>
+</div></div>
+
+<div class="card"><h2>Target market</h2>
+<div class="chips" id="tf">
+<button class="chip on" data-m="1">1 min</button><button class="chip" data-m="5">5 min</button>
+<button class="chip" data-m="15">15 min</button><button class="chip" data-m="60">1 hour</button>
+<button class="chip" data-m="240">4 hours</button><button class="chip" data-m="1440">24 hours</button></div>
+<label>Target price $ (from DraftKings card)</label><input id="target" inputmode="decimal" placeholder="e.g. 48711">
+<label>Minutes to expiry</label><input id="mins" inputmode="decimal" value="1">
+<label>Break-even % you must beat (price + fees; 52 = pay 52¢ per $1)</label><input id="be" inputmode="decimal" value="52">
+<label>Bankroll $ (paper)</label><input id="bank" inputmode="decimal" value="100">
+<div id="model" style="margin-top:12px">Enter a target — model loads from live candles.</div>
+<button class="act above" id="paperAbove">Paper guess: ABOVE</button>
+<button class="act below" id="paperBelow">Paper guess: BELOW</button>
+<div class="mut">Paper guesses auto-grade at expiry vs live Kraken price while this page is open (4h/24h guesses grade when you reopen after expiry). One open guess at a time — no stacking, no chasing.</div>
+</div>
+
+<div class="card"><h2>Signals (small votes, never override price math)</h2><div id="signals">loading candles…</div></div>
+
+<div class="card"><h2>News / world scan</h2><div class="mut" id="newsMeta">loading…</div><div class="news" id="news"></div>
+<div class="mut">Sentiment vote capped at ±1 pt. Headlines lag price — treat as context, not a trigger.</div></div>
+
+<div class="card"><h2>Learning loop — build off what hits, math out of what doesn't</h2>
+<div id="proof">No graded paper guesses yet. That is the honest starting point.</div>
+<div id="buckets"></div><div id="sigstats"></div><div id="walk"></div>
+<button class="act ghost" id="exportBtn">Export log JSON</button>
+<label>Import log JSON</label><input type="file" id="importFile" accept=".json">
+<button class="act ghost" id="clearBtn">Clear paper log</button></div>
+
+<div class="card"><h2>Guardrails</h2>
+<div>Quarter Kelly, capped 2% of bankroll, <b>$5 max core / $2 lottery</b>. Daily paper loss limit $10 — hit it, stop for the day. Edge gate: <b>≥4 pts after costs or SKIP</b>. One build at a time.</div>
+<div id="guard" class="mut"></div></div>
+
+<div class="card"><h2>Equations (plain English)</h2>
+<details><summary>Probability of finishing Above target</summary><p>BTC moves roughly like a random walk. Expected move size in T minutes = volatility-per-minute × √T, so 4h sigma is √240× the 1-minute sigma and 24h is √1440×. Volatility and drift are measured from candles of the selected timeframe (Kraken intervals 1/5/15/60/240/1440) and converted back to per-minute units — vol ÷ √interval, drift ÷ interval — before scaling to your expiry. Distance to target in "sigma" units = ln(target ÷ price) ÷ (vol × √T). Probability Above = normal CDF of that distance, with drift shrunk hard because 1-minute drift is mostly noise. Example: target 0.5 sigma away ≈ 31% Above / 69% Below before signals.</p></details>
+<details><summary>Edge & break-even</summary><p>If Above costs 52¢ to win $1, break-even is 52%. Edge = model % − 52%. Under +4 pts = SKIP; fees and slippage eat small edges.</p></details>
+<details><summary>Kelly stake</summary><p>Full Kelly fraction = (b·p − q) ÷ b, where b = profit per $1 staked. We use one quarter of that, capped at 2% of bankroll and $5. If model ≤ break-even, stake is $0.</p></details>
+<details><summary>Calibration, Brier, auto-shrinkage</summary><p>Every paper guess is graded. Buckets compare "model said 70%" vs "actually hit X%". Brier = average (p − outcome)²; lower is better, 0.25 = coin flip. Hot buckets (model &gt; actual, 8+ graded) get cooled automatically — same rule as Parlay Lab v62.</p></details>
+<details><summary>Signals & sentiment</summary><p>EMA trend, RSI, MACD, VWAP, volume spike and headline sentiment each vote a fraction of a point, total capped ±3 pts (news ±1). Signals with 20+ graded guesses under 45% hits get kill-switched off.</p></details>
+<details><summary>Walk-forward</summary><p>First-half vs second-half Brier/hit rate on timestamped guesses only. If the second half is worse, the math is not learning — it is overfitting.</p></details>
+</div>
+<div class="mut">Data: Kraken public OHLC/ticker (no key) · CoinGecko cross-check · Alternative.me Fear &amp; Greed · GDELT/RSS headlines when CORS allows. Not financial advice. Research only.</div>
+</div>
+<script src="math.js"></script>
+<script>
+var M=window.BtcMath, state={price:null,candles:[],tf:1,newsVote:0,signals:[],model:null};
+function tfCfg(){return M.timeframeConfig(state.tf)||M.TIMEFRAMES[0]}
+function fmtDur(mins){return mins>=1440?(mins/1440)+'d':mins>=60?(mins/60)+'h':mins+'m'}
+var $=function(id){return document.getElementById(id)};
+function fmt$(x){return x==null?'—':'$'+Number(x).toLocaleString('en-US',{maximumFractionDigits:2})}
+function pct(x){return x==null?'—':(x*100).toFixed(1)+'%'}
+function log(){try{return JSON.parse(localStorage.getItem('btcLabLog')||'[]')}catch(e){return[]}}
+function saveLog(l){localStorage.setItem('btcLabLog',JSON.stringify(l))}
+
+async function loadCandles(){
+  var cfg=tfCfg();
+  try{
+    var r=await fetch('https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval='+cfg.krakenInterval);
+    var j=await r.json();var rows=(j.result&&j.result.XXBTZUSD)||[];
+    if(!rows.length)throw new Error('empty');
+    state.candles=rows.map(function(c){return{t:c[0],o:+c[1],h:+c[2],l:+c[3],c:+c[4],v:+c[6]}});
+    state.price=state.candles[state.candles.length-1].c;
+    // Live ticker for grading accuracy at every horizon (daily candle close lags ticks).
+    try{var tr=await fetch('https://api.kraken.com/0/public/Ticker?pair=XBTUSD');
+      var tj=await tr.json();var tick=tj.result&&tj.result.XXBTZUSD;
+      if(tick&&tick.c&&+tick.c[0]>0)state.price=+tick.c[0];}catch(e2){}
+    $('price').textContent=fmt$(state.price);
+    $('priceMeta').textContent='Kraken '+cfg.label+' candles (interval '+cfg.krakenInterval+') · '+state.candles.length+' loaded · updated '+new Date().toLocaleTimeString('en-US',{timeZone:'America/Denver'})+' MT';
+  }catch(e){
+    $('price').textContent='not loaded';
+    $('priceMeta').textContent='Kraken '+cfg.label+' feed failed ('+e.message+'). No fake price shown. Retrying…';
+    state.candles=[];
+  }
+  compute();
+}
+function compute(){
+  var closes=state.candles.map(function(c){return c.c});
+  var cfg=tfCfg();
+  var vol=M.realizedVolPerMinFromCandles(closes,cfg.krakenInterval,cfg.volWindow);
+  var drift=M.driftPerMinFromCandles(closes,cfg.krakenInterval,cfg.driftWindow);
+  $('vol').textContent=vol==null?'—':(vol*100).toFixed(3)+'%';
+  $('drift').textContent=(drift*100).toFixed(4)+'%';
+  var rsi=M.rsi(closes,14);$('rsi').textContent=rsi==null?'—':rsi.toFixed(0);$('rsiLabel').textContent='RSI(14) '+cfg.label;
+  var vs=M.volumeSpike(state.candles);$('vspike').textContent=vs==null?'—':vs.toFixed(2)+'×';
+  // signals
+  var sig=[],ema9=M.ema(closes,9),ema21=M.ema(closes,21),macd=M.macdHist(closes),vw=M.vwap(state.candles.slice(-Math.min(60,state.candles.length)));
+  var killed={};M.signalStats(log()).forEach(function(s){if(s.killed)killed[s.signal]=1});
+  function vote(name,dir,weight,label){sig.push({name:name,dir:killed[name]?0:dir,weight:weight,label:label+(killed[name]?' · KILL-SWITCHED (losing record)':'')})}
+  if(ema9&&ema21)vote('EMA trend',ema9>ema21?1:-1,0.006,'EMA9 '+(ema9>ema21?'above':'below')+' EMA21');
+  if(rsi!=null)vote('RSI',rsi>70?-0.5:rsi<30?0.5:(rsi-50)/50,0.004,'RSI '+rsi.toFixed(0)+(rsi>70?' overbought fade':rsi<30?' oversold bounce':''));
+  if(macd!=null)vote('MACD',macd>0?1:-1,0.005,'MACD histogram '+(macd>0?'positive':'negative'));
+  if(vw&&state.price)vote('VWAP',state.price>vw?1:-1,0.004,'Price '+(state.price>vw?'above':'below')+' '+cfg.label+' VWAP '+fmt$(vw));
+  if(vs!=null&&vs>1.8)vote('Volume spike',drift>=0?1:-1,0.004,'Volume '+vs.toFixed(1)+'× normal, with drift');
+  vote('News sentiment',state.newsVote,0.01,'Headline sentiment vote (capped ±1pt)');
+  state.signals=sig;
+  $('signals').innerHTML=sig.length?sig.map(function(s){
+    return '<div>'+(s.dir>0?'<span class="grn">▲</span>':s.dir<0?'<span class="red">▼</span>':'■')+' <b>'+s.name+'</b> — '+s.label+'</div>'}).join(''):'not loaded';
+  // model
+  var K=parseFloat($('target').value),mins=parseFloat($('mins').value),be=parseFloat($('be').value)/100,bank=parseFloat($('bank').value);
+  if(!state.price||!K||!mins||vol==null){state.model=null;
+    $('model').innerHTML=state.price?'Enter target + minutes. Distance/vol math needs both.':'Waiting on live price — no model without real data.';return;}
+  var base=M.probAbove(state.price,K,vol,mins,drift);
+  var withVotes=M.applyVotes(base,sig,0.03);
+  var buckets=M.calibrationBuckets(log());
+  var shrunk=M.autoShrink(withVotes,buckets);
+  var dist=M.sigmaDistance(state.price,K,vol,mins);
+  var edge=M.edgePts(shrunk,be),edgeBelow=M.edgePts(1-shrunk,be);
+  var best=edge>=edgeBelow?{side:'ABOVE',edge:edge,p:shrunk}:{side:'BELOW',edge:edgeBelow,p:1-shrunk};
+  var stake=best.edge>=4?M.kellyStake(best.p,be,bank,best.edge>=8?5:2):0;
+  state.model={base:base,p:shrunk,edge:best.edge,side:best.side,stake:stake,K:K,mins:mins,be:be};
+  $('model').innerHTML=
+   '<div>Distance to target: <b>'+fmt$(K-state.price)+'</b> ('+((K/state.price-1)*100).toFixed(3)+'%, '+dist.toFixed(2)+' sigma)</div>'+
+   '<div>Price-math Above: <b>'+pct(base)+'</b> · after signals+shrinkage: <b>'+pct(shrunk)+'</b></div>'+
+   '<div>Break-even: <b>'+pct(be)+'</b> · best edge: <b class="'+(best.edge>=4?'grn':'red')+'">'+best.side+' '+(best.edge>=0?'+':'')+best.edge.toFixed(1)+' pts</b></div>'+
+   '<div class="verdict '+(best.edge>=4?'grn':'yel')+'">'+(best.edge>=4?'PAPER BUILD '+best.side+' — stake '+fmt$(stake):'SKIP — edge under 4 pts after costs')+'</div>'+
+   '<div class="mut">Expected move in '+fmtDur(mins)+' ≈ ±'+fmt$(M.expectedMove(state.price,vol,mins))+' (1 sigma = vol/min × √'+mins+'). Vol from last '+cfg.volWindow+' '+cfg.label+' returns. Coin-flip zone is wide at short horizons.</div>';
+  guard();
+}
+function guard(){
+  var today=new Date().toDateString(),l=log().filter(function(x){return new Date(x.ts).toDateString()===today&&x.hit!=null});
+  var pnl=l.reduce(function(a,x){return a+(x.hit?x.stake*(1/x.be-1):-x.stake)},0);
+  $('guard').textContent='Today paper: '+l.length+' graded, P&L '+fmt$(pnl)+(pnl<=-10?' — DAILY LOSS LIMIT HIT. Stop. No chasing.':'');
+}
+async function loadNews(){
+  var items=[],note='';
+  try{
+    var q=encodeURIComponent('(bitcoin OR crypto OR "Federal Reserve" OR inflation OR tariffs)');
+    var r=await fetch('https://api.gdeltproject.org/api/v2/doc/doc?query='+q+'&mode=ArtList&maxrecords=12&sort=DateDesc&format=json');
+    var j=await r.json();
+    items=(j.articles||[]).map(function(a){return{title:a.title,src:a.domain,url:a.url,ts:a.seendate}});
+    if(items.length)note='GDELT world news · ';
+  }catch(e){note='GDELT blocked/failed. ';}
+  if(!items.length){
+    var feeds=['https://cointelegraph.com/rss','https://www.coindesk.com/arc/outboundfeeds/rss/'];
+    for(var i=0;i<feeds.length&&!items.length;i++){
+      try{var rr=await fetch(feeds[i]);var txt=await rr.text();
+        var doc=new DOMParser().parseFromString(txt,'text/xml');
+        items=[].slice.call(doc.querySelectorAll('item')).slice(0,12).map(function(it){
+          return{title:it.querySelector('title').textContent,src:new URL(feeds[i]).hostname,
+            url:it.querySelector('link').textContent,ts:it.querySelector('pubDate')?it.querySelector('pubDate').textContent:''}});
+        if(items.length)note='RSS direct · ';
+      }catch(e){}
+    }
+  }
+  try{var fr=await fetch('https://api.alternative.me/fng/?limit=1');var fj=await fr.json();
+    var fg=fj.data&&fj.data[0];if(fg)note+='Fear & Greed '+fg.value+' ('+fg.value_classification+') · ';
+  }catch(e){}
+  if(!items.length){
+    $('newsMeta').textContent=note+'Headlines not loaded (CORS/feed failure). Sentiment vote = 0. See README Worker proxy note.';
+    $('news').innerHTML='<div class="mut">Honest empty state — no invented headlines.</div>';state.newsVote=0;compute();return;
+  }
+  var scores=items.map(function(a){return M.sentimentScore(a.title)});
+  state.newsVote=M.clamp(M.mean(scores)||0,-1,1);
+  $('newsMeta').textContent=note+items.length+' headlines · avg sentiment '+state.newsVote.toFixed(2)+' · '+new Date().toLocaleTimeString('en-US',{timeZone:'America/Denver'})+' MT';
+  $('news').innerHTML=items.map(function(a,i){
+    var s=scores[i];return '<div>'+(s>0?'<span class="grn">▲</span>':s<0?'<span class="red">▼</span>':'■')+
+    ' <a href="'+a.url+'" target="_blank" rel="noopener">'+a.title+'</a><br><span class="mut">'+a.src+' · '+a.ts+'</span></div>'}).join('');
+  compute();
+}
+function paper(side){
+  var l=log();
+  if(l.some(function(x){return x.hit==null})){alert('One open paper guess at a time. Wait for it to grade.');return;}
+  if(!state.model){alert('No model yet — need live price + target.');return;}
+  var m=state.model,p=side==='ABOVE'?m.p:1-m.p;
+  l.push({ts:Date.now(),side:side,target:m.K,startPrice:state.price,mins:m.mins,
+    expiry:Date.now()+m.mins*60000,p:p,be:m.be,edge:M.edgePts(p,m.be),
+    stake:m.side===side?m.stake:0,tf:state.tf,
+    signals:state.signals.filter(function(s){return (side==='ABOVE'?s.dir:-s.dir)>0}).map(function(s){return s.name}),
+    hit:null,finalPrice:null});
+  saveLog(l);renderProof();alert('Paper '+side+' logged at '+pct(p)+' ('+fmtDur(state.tf)+'). Grades in '+fmtDur(m.mins)+' vs live price.');
+}
+function gradeOpen(){
+  var l=log(),changed=false;
+  l.forEach(function(x){
+    if(x.hit==null&&Date.now()>=x.expiry&&state.price){
+      x.finalPrice=state.price;
+      var above=state.price>x.target;
+      x.hit=(x.side==='ABOVE')===above?1:0;changed=true;
+    }});
+  if(changed){saveLog(l);renderProof();compute();}
+}
+function renderProof(){
+  var l=log(),g=l.filter(function(x){return x.hit!=null});
+  if(!g.length){$('proof').innerHTML='No graded paper guesses yet.'+(l.length?' '+l.length+' open, waiting to grade.':'');$('buckets').innerHTML='';$('sigstats').innerHTML='';$('walk').innerHTML='';guard();return;}
+  var hits=g.filter(function(x){return x.hit}).length;
+  $('proof').innerHTML='<b>'+g.length+' graded · '+hits+' hits ('+(hits/g.length*100).toFixed(0)+'%)</b> · Brier '+M.brier(g).toFixed(3)+
+    ' (0.250 = coin flip) · log loss '+M.logLoss(g).toFixed(3)+
+    '<br><span class="mut">By timeframe: '+M.timeframeStats(g).map(function(s){
+      return s.label+' '+(s.n?s.hits+'/'+s.n+' ('+pct(s.rate)+')':'—')}).join(' · ')+'</span>';
+  $('buckets').innerHTML='<table><tr><th>Model bucket</th><th>n</th><th>Model</th><th>Actual</th></tr>'+
+    M.calibrationBuckets(g).filter(function(b){return b.n}).map(function(b){
+      return '<tr><td>'+b.lo+'–'+b.hi+'%</td><td>'+b.n+'</td><td>'+pct(b.model)+'</td><td>'+pct(b.actual)+'</td></tr>'}).join('')+'</table>'+
+    '<table><tr><th>Timeframe</th><th>n</th><th>Hits</th><th>Hit rate</th><th>Brier</th></tr>'+
+    M.timeframeStats(g).map(function(s){
+      return '<tr><td>'+s.label+'</td><td>'+s.n+'</td><td>'+s.hits+'</td><td>'+pct(s.rate)+'</td><td>'+(s.brier==null?'—':s.brier.toFixed(3))+'</td></tr>'}).join('')+'</table>';
+  var ss=M.signalStats(g);
+  $('sigstats').innerHTML=ss.length?'<table><tr><th>Signal</th><th>n</th><th>Hit rate</th><th>Status</th></tr>'+
+    ss.map(function(s){return '<tr><td>'+s.signal+'</td><td>'+s.n+'</td><td>'+pct(s.rate)+'</td><td>'+(s.killed?'<span class="red">KILLED</span>':'active')+'</td></tr>'}).join('')+'</table>':'';
+  var wf=M.walkForward(g);
+  $('walk').innerHTML=wf?'<div class="mut">Walk-forward: first-half Brier '+wf.firstHalfBrier.toFixed(3)+' → second-half '+wf.secondHalfBrier.toFixed(3)+
+    ' · hit '+(wf.firstHalfHit*100).toFixed(0)+'% → '+(wf.secondHalfHit*100).toFixed(0)+'%</div>':
+    '<div class="mut">Walk-forward needs 20+ graded guesses ('+g.length+'/20).</div>';
+  guard();
+}
+document.querySelectorAll('#tf .chip').forEach(function(b){b.onclick=function(){
+  document.querySelectorAll('#tf .chip').forEach(function(x){x.classList.remove('on')});
+  b.classList.add('on');state.tf=+b.dataset.m;$('mins').value=b.dataset.m;state.candles=[];loadCandles();}});
+['target','mins','be','bank'].forEach(function(id){$(id).addEventListener('input',compute)});
+$('paperAbove').onclick=function(){paper('ABOVE')};
+$('paperBelow').onclick=function(){paper('BELOW')};
+$('exportBtn').onclick=function(){
+  var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(log(),null,2)],{type:'application/json'}));
+  a.download='btc-signal-lab-log.json';a.click();};
+$('importFile').onchange=function(e){var f=e.target.files[0];if(!f)return;
+  f.text().then(function(t){try{var j=JSON.parse(t);if(Array.isArray(j)){saveLog(j);renderProof();compute();alert('Imported '+j.length+' guesses.')}}catch(err){alert('Bad JSON file.')}})};
+$('clearBtn').onclick=function(){if(confirm('Clear paper log? Export first if you want proof.')){saveLog([]);renderProof();compute();}};
+loadCandles();loadNews();renderProof();
+setInterval(loadCandles,15000);setInterval(loadNews,300000);setInterval(gradeOpen,5000);
+</script></body></html>
