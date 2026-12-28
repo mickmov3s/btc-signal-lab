@@ -72,4 +72,16 @@ ok('timeframeStats 24h graded',tfs[5].n===1&&tfs[5].hits===1&&tfs[5].brier!==nul
 ok('timeframeStats empty honest null',tfs[0].n===0&&tfs[0].rate===null&&tfs[0].brier===null);
 ok('calibration includes 4h/24h picks',M.calibrationBuckets(tfPicks.filter(x=>x.hit!==null&&x.tf!==999))[7].n===3
   &&M.calibrationBuckets(tfPicks.filter(x=>x.hit!==null&&x.tf!==999))[8].n===1);
+
+// v2 gate/edge/merge/payout
+const M2=require('../docs/math.js');
+let assert=require('assert');
+assert(Math.abs(M2.breakEvenFromPayout(0.9)-0.5263)<0.001);
+assert.strictEqual(M2.realMoneyGate([]).open,false);
+let many=[];for(let i=0;i<120;i++)many.push({p:0.7,hit:i%10<7?1:0,edge:10,ts:i,tf:60,side:'ABOVE',target:1});
+assert.strictEqual(M2.realMoneyGate(many).open,true);
+assert.strictEqual(M2.edgeBuckets(many)[2].n,120);
+assert.strictEqual(M2.mergeLogs(many,many).length,120);
+ok('v2 gate/edge/merge/payout',true);
+
 console.log(pass+' passed, '+fail+' failed');process.exit(fail?1:0);
